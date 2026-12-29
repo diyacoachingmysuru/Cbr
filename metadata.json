@@ -1,0 +1,8 @@
+{
+  "name": "CBR Shop Management TA",
+  "description": "Carriage Body Repair Shop management system for Central Workshop, Ashokapuram, Mysuru (South Western Railway).",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

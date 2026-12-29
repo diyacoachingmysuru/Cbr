@@ -1,0 +1,706 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email is string
+        && request.auth.token.email.lower() in ['ta.cwm.myss@gmail.com', 'diya.coaching.mysuru@gmail.com'];
+    }
+
+    function userDocPath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+
+    function userData() {
+      return get(userDocPath()).data;
+    }
+
+    function isApprovedUser() {
+      return isVerified() && exists(userDocPath()) && userData().approved == true && userData().active == true;
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (isApprovedUser() && userData().role == 'Administrator');
+    }
+
+    function isSSE() {
+      return isAdmin() || (isApprovedUser() && userData().role == 'SSE');
+    }
+
+    function isSupervisor() {
+      return isSSE() || (isApprovedUser() && userData().role == 'Supervisor');
+    }
+
+    function isApproved() {
+      return isBootstrappedAdmin() || isApprovedUser();
+    }
+
+    function isOptString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isStringMax(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isValidStringList(val, maxLen) {
+      return val is list && val.size() <= maxLen && (val.size() == 0 || val[0] is string);
+    }
+
+    // Entity validators (blueprint-synced)
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'approved', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'approved', 'active', 'supervisorId', 'staffId', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && isStringMax(data.email, 200)
+        && isStringMax(data.displayName, 120)
+        && data.role in ['Administrator', 'SSE', 'Supervisor', 'Staff']
+        && data.approved is bool
+        && data.active is bool
+        && isOptString(data, 'supervisorId', 128)
+        && isOptString(data, 'staffId', 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCoach(data) {
+      return data.keys().hasAll(['id', 'coachNumber', 'coachType', 'acType', 'programme', 'category', 'incomingDate', 'stage', 'percentComplete', 'isOpen', 'archived', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'coachNumber', 'coachType', 'acType', 'programme', 'category', 'incomingDate', 'plannedLoweringDate', 'liftingDate', 'loweringDate', 'dispatchDate', 'stage', 'percentComplete', 'supervisorId', 'supervisorName', 'conversionDetails', 'ineffectiveReason', 'remarks', 'isOpen', 'archived', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.coachNumber is string && data.coachNumber.size() >= 1 && data.coachNumber.size() <= 40
+        && isStringMax(data.coachType, 40)
+        && data.acType in ['AC', 'Non-AC']
+        && isStringMax(data.programme, 40)
+        && data.category in ['Incoming', 'Lifting', 'Lowering', 'Ineffective', 'Conversion', 'MLR']
+        && isStringMax(data.incomingDate, 20)
+        && isOptString(data, 'plannedLoweringDate', 20)
+        && isOptString(data, 'liftingDate', 20)
+        && isOptString(data, 'loweringDate', 20)
+        && isOptString(data, 'dispatchDate', 20)
+        && data.stage in ['Components received', 'Pre-survey', 'Manufacture or repair', 'Final assembly', 'Inspection', 'Rework', 'Ready for dispatch']
+        && data.percentComplete is number && data.percentComplete >= 0 && data.percentComplete <= 100
+        && isOptString(data, 'supervisorId', 128)
+        && isOptString(data, 'supervisorName', 120)
+        && isOptString(data, 'conversionDetails', 500)
+        && isOptString(data, 'ineffectiveReason', 500)
+        && isOptString(data, 'remarks', 1000)
+        && data.isOpen is bool
+        && data.archived is bool
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidIndent(data) {
+      return data.keys().hasAll(['id', 'indentNumber', 'indentType', 'plNumber', 'description', 'unit', 'indentQty', 'indentDate', 'receipts', 'totalReceived', 'balance', 'status', 'archived', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'indentNumber', 'indentType', 'plNumber', 'description', 'unit', 'indentQty', 'indentDate', 'coachNumber', 'approvalStage', 'poNumber', 'receipts', 'totalReceived', 'balance', 'status', 'remarks', 'archived', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.indentNumber is string && data.indentNumber.size() >= 1 && data.indentNumber.size() <= 60
+        && data.indentType in ['S1313', 'S1302']
+        && isStringMax(data.plNumber, 40)
+        && isStringMax(data.description, 400)
+        && isStringMax(data.unit, 20)
+        && data.indentQty is number && data.indentQty >= 0 && data.indentQty <= 1000000
+        && isStringMax(data.indentDate, 20)
+        && isOptString(data, 'coachNumber', 40)
+        && isOptString(data, 'approvalStage', 60)
+        && isOptString(data, 'poNumber', 60)
+        && data.receipts is list && data.receipts.size() <= 25
+        && data.totalReceived is number && data.totalReceived >= 0
+        && data.balance is number
+        && data.status in ['Pending', 'Partially Received', 'Completed']
+        && isOptString(data, 'remarks', 1000)
+        && data.archived is bool
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWork(data) {
+      return data.keys().hasAll(['id', 'date', 'coachNumber', 'supervisorId', 'staffIds', 'workTitles', 'targetDate', 'priority', 'status', 'percentComplete', 'archived', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'date', 'coachId', 'coachNumber', 'coachType', 'supervisorId', 'supervisorName', 'staffIds', 'staffNames', 'assignedUids', 'workCodes', 'workTitles', 'description', 'targetDate', 'priority', 'status', 'percentComplete', 'photoLinks', 'remarks', 'archived', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isStringMax(data.date, 20)
+        && isOptString(data, 'coachId', 128)
+        && isStringMax(data.coachNumber, 40)
+        && isOptString(data, 'coachType', 40)
+        && isStringMax(data.supervisorId, 128)
+        && isOptString(data, 'supervisorName', 120)
+        && isValidStringList(data.staffIds, 20)
+        && (!('staffNames' in data) || isValidStringList(data.staffNames, 20))
+        && (!('assignedUids' in data) || isValidStringList(data.assignedUids, 20))
+        && (!('workCodes' in data) || isValidStringList(data.workCodes, 20))
+        && isValidStringList(data.workTitles, 20)
+        && isOptString(data, 'description', 500)
+        && isStringMax(data.targetDate, 20)
+        && data.priority in ['Critical', 'High', 'Medium', 'Low']
+        && data.status in ['Not Started', 'In Progress', 'Pending', 'Completed', 'Overdue']
+        && data.percentComplete is number && data.percentComplete >= 0 && data.percentComplete <= 100
+        && (!('photoLinks' in data) || isValidStringList(data.photoLinks, 10))
+        && isOptString(data, 'remarks', 1000)
+        && data.archived is bool
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProgramme(data) {
+      return data.keys().hasAll(['id', 'month', 'date', 'coachNumber', 'plannedAction', 'status', 'archived', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'month', 'date', 'coachId', 'coachNumber', 'coachType', 'plannedAction', 'actualDate', 'delayDays', 'delayReason', 'status', 'supervisorId', 'archived', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isStringMax(data.month, 10)
+        && isStringMax(data.date, 20)
+        && isOptString(data, 'coachId', 128)
+        && isStringMax(data.coachNumber, 40)
+        && isOptString(data, 'coachType', 40)
+        && data.plannedAction in ['Lifting', 'Lowering', 'Dispatch']
+        && isOptString(data, 'actualDate', 20)
+        && (!('delayDays' in data) || data.delayDays is number)
+        && isOptString(data, 'delayReason', 400)
+        && data.status in ['Planned', 'Completed', 'Delayed']
+        && isOptString(data, 'supervisorId', 128)
+        && data.archived is bool
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidModification(data) {
+      return data.keys().hasAll(['id', 'instructionNumber', 'date', 'subject', 'source', 'coachStatuses', 'archived', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'instructionNumber', 'date', 'subject', 'source', 'coachTypes', 'coachStatuses', 'description', 'attachmentUrl', 'remarks', 'archived', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isStringMax(data.instructionNumber, 80)
+        && isStringMax(data.date, 20)
+        && isStringMax(data.subject, 300)
+        && data.source in ['RCF', 'RDSO', 'HQ', 'Other']
+        && (!('coachTypes' in data) || isValidStringList(data.coachTypes, 20))
+        && data.coachStatuses is list && data.coachStatuses.size() <= 40
+        && isOptString(data, 'description', 1000)
+        && isOptString(data, 'attachmentUrl', 500)
+        && isOptString(data, 'remarks', 1000)
+        && data.archived is bool
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDocument(data) {
+      return data.keys().hasAll(['id', 'letterNumber', 'date', 'subject', 'category', 'status', 'archived', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'letterNumber', 'date', 'subject', 'department', 'category', 'coachNumber', 'plNumber', 'fileUrl', 'fileType', 'status', 'remarks', 'archived', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isStringMax(data.letterNumber, 80)
+        && isStringMax(data.date, 20)
+        && isStringMax(data.subject, 300)
+        && isOptString(data, 'department', 100)
+        && isStringMax(data.category, 60)
+        && isOptString(data, 'coachNumber', 40)
+        && isOptString(data, 'plNumber', 40)
+        && isOptString(data, 'fileUrl', 500)
+        && (!('fileType' in data) || data.fileType in ['PDF', 'Word', 'Excel', 'Link'])
+        && data.status in ['Pending', 'Action Taken', 'Closed']
+        && isOptString(data, 'remarks', 1000)
+        && data.archived is bool
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStaff(data) {
+      return data.keys().hasAll(['id', 'employeeId', 'name', 'designation', 'squad', 'roleType', 'active', 'archived', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'employeeId', 'name', 'designation', 'trade', 'squad', 'roleType', 'supervisorId', 'supervisorName', 'phone', 'dateOfJoining', 'userId', 'active', 'archived', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isStringMax(data.employeeId, 40)
+        && isStringMax(data.name, 120)
+        && isStringMax(data.designation, 80)
+        && isOptString(data, 'trade', 80)
+        && isStringMax(data.squad, 60)
+        && data.roleType in ['Supervisor', 'Staff']
+        && isOptString(data, 'supervisorId', 128)
+        && isOptString(data, 'supervisorName', 120)
+        && isOptString(data, 'phone', 30)
+        && isOptString(data, 'dateOfJoining', 20)
+        && isOptString(data, 'userId', 128)
+        && data.active is bool
+        && data.archived is bool
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAttendance(data) {
+      return data.keys().hasAll(['id', 'date', 'locked', 'records', 'updatedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'date', 'locked', 'lockedBy', 'lockedAt', 'records', 'lateStaffIds', 'updatedBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isStringMax(data.date, 20)
+        && data.locked is bool
+        && isOptString(data, 'lockedBy', 120)
+        && isOptString(data, 'lockedAt', 40)
+        && data.records is map && data.records.size() <= 200
+        && (!('lateStaffIds' in data) || isValidStringList(data.lateStaffIds, 200))
+        && isValidId(data.updatedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLeave(data) {
+      return data.keys().hasAll(['id', 'applicantId', 'applicantName', 'applicantRole', 'leaveType', 'fromDate', 'toDate', 'days', 'status', 'userId', 'archived', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'applicantId', 'applicantName', 'applicantRole', 'leaveType', 'fromDate', 'toDate', 'days', 'reason', 'actingInChargeId', 'actingInChargeName', 'status', 'approvedBy', 'approvedAt', 'userId', 'archived', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isStringMax(data.applicantId, 128)
+        && isStringMax(data.applicantName, 120)
+        && data.applicantRole in ['Supervisor', 'Staff']
+        && isStringMax(data.leaveType, 60)
+        && isStringMax(data.fromDate, 20)
+        && isStringMax(data.toDate, 20)
+        && data.days is number && data.days >= 0 && data.days <= 365
+        && isOptString(data, 'reason', 500)
+        && isOptString(data, 'actingInChargeId', 128)
+        && isOptString(data, 'actingInChargeName', 120)
+        && data.status in ['Applied', 'Approved', 'Rejected', 'Cancelled']
+        && isOptString(data, 'approvedBy', 120)
+        && isOptString(data, 'approvedAt', 40)
+        && isValidId(data.userId)
+        && data.archived is bool
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCertificate(data) {
+      return data.keys().hasAll(['id', 'staffId', 'staffName', 'certType', 'expiryDate', 'archived', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'staffId', 'staffName', 'certType', 'number', 'issuer', 'issueDate', 'expiryDate', 'fitnessStatus', 'fileUrl', 'userId', 'remarks', 'archived', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isStringMax(data.staffId, 128)
+        && isStringMax(data.staffName, 120)
+        && isStringMax(data.certType, 80)
+        && isOptString(data, 'number', 80)
+        && isOptString(data, 'issuer', 120)
+        && isOptString(data, 'issueDate', 20)
+        && isStringMax(data.expiryDate, 20)
+        && (!('fitnessStatus' in data) || data.fitnessStatus in ['', 'Fit', 'Unfit', 'Temporary Unfit'])
+        && isOptString(data, 'fileUrl', 500)
+        && isOptString(data, 'userId', 128)
+        && isOptString(data, 'remarks', 500)
+        && data.archived is bool
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSafety(data) {
+      return data.keys().hasAll(['id', 'recordType', 'date', 'title', 'status', 'severity', 'archived', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'recordType', 'date', 'title', 'referenceNo', 'personOrArea', 'actionItem', 'targetDate', 'status', 'severity', 'remarks', 'archived', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.recordType in ['PPE Issue', 'Safety Meeting', 'Accident/Near-Miss', 'First Aid Box', 'Non-Conformity', 'Scrap DS-8']
+        && isStringMax(data.date, 20)
+        && isStringMax(data.title, 200)
+        && isOptString(data, 'referenceNo', 80)
+        && isOptString(data, 'personOrArea', 120)
+        && isOptString(data, 'actionItem', 500)
+        && isOptString(data, 'targetDate', 20)
+        && data.status in ['Open', 'In Progress', 'Closed', 'Completed']
+        && data.severity in ['Low', 'Medium', 'High', 'Critical']
+        && isOptString(data, 'remarks', 1000)
+        && data.archived is bool
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPreset(data) {
+      return data.keys().hasAll(['id', 'name', 'sections', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'sections', 'remarks', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isStringMax(data.name, 100)
+        && isValidStringList(data.sections, 30)
+        && (!('remarks' in data) || (data.remarks is map && data.remarks.size() <= 30))
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMaster(data) {
+      return data.keys().hasAll(['key', 'payload', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['key', 'payload', 'updatedBy', 'updatedAt'])
+        && isStringMax(data.key, 60)
+        && data.payload is map
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAudit(data) {
+      return data.keys().hasAll(['id', 'entityType', 'entityId', 'action', 'summary', 'actorUid', 'createdAt'])
+        && data.keys().hasOnly(['id', 'entityType', 'entityId', 'action', 'summary', 'actorUid', 'actorEmail', 'actorName', 'createdAt'])
+        && isValidId(data.id)
+        && isStringMax(data.entityType, 60)
+        && isStringMax(data.entityId, 128)
+        && data.action in ['create', 'update', 'archive', 'approve', 'lock', 'seed']
+        && isStringMax(data.summary, 500)
+        && isValidId(data.actorUid)
+        && isOptString(data, 'actorEmail', 200)
+        && isOptString(data, 'actorName', 120)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidLock(data) {
+      return data.keys().hasAll(['key', 'refId', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['key', 'refId', 'createdBy', 'createdAt'])
+        && isValidId(data.key)
+        && isValidId(data.refId)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp;
+    }
+
+    // Connection probe
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    // User profiles (PII & RBAC)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isSSE());
+      allow list: if isSSE();
+      allow create: if isValidId(userId) && isVerified() && isValidUser(incoming())
+        && incoming().uid == request.auth.uid
+        && userId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isBootstrappedAdmin() && incoming().role == 'Administrator' && incoming().approved == true) ||
+          (incoming().role == 'Staff' && incoming().approved == false && incoming().active == true)
+        );
+      allow update: if isValidId(userId) && isValidUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isVerified() && request.auth.uid == userId && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    // Masters & settings
+    match /masters/{masterId} {
+      allow get: if isValidId(masterId) && isApproved();
+      allow list: if isApproved();
+      allow create: if isValidId(masterId) && isAdmin() && isValidMaster(incoming())
+        && incoming().updatedBy == request.auth.uid && incoming().updatedAt == request.time;
+      allow update: if isValidId(masterId) && isValidMaster(incoming()) && isAdmin()
+        && incoming().updatedBy == request.auth.uid && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // Seed sentinel meta
+    match /meta/{metaId} {
+      allow get: if isValidId(metaId) && isApproved();
+      allow list: if isAdmin();
+      allow create: if isValidId(metaId) && isAdmin() && isValidMaster(incoming())
+        && incoming().updatedBy == request.auth.uid && incoming().updatedAt == request.time;
+      allow update: if isValidId(metaId) && isValidMaster(incoming()) && isAdmin()
+        && incoming().updatedBy == request.auth.uid && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // Coaches
+    match /coaches/{coachId} {
+      allow get: if isValidId(coachId) && isApproved();
+      allow list: if isApproved();
+      allow create: if isValidId(coachId) && isSupervisor() && isValidCoach(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(coachId) && isValidCoach(incoming()) && isSupervisor()
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'coachNumber', 'coachType', 'acType', 'programme', 'category', 'incomingDate',
+          'plannedLoweringDate', 'liftingDate', 'loweringDate', 'dispatchDate', 'stage',
+          'percentComplete', 'supervisorId', 'supervisorName', 'conversionDetails',
+          'ineffectiveReason', 'remarks', 'isOpen', 'archived', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // Uniqueness locks
+    match /openCoachLocks/{lockId} {
+      allow get: if isValidId(lockId) && isSupervisor();
+      allow list: if false;
+      allow create: if isValidId(lockId) && isSupervisor() && isValidLock(incoming())
+        && incoming().createdBy == request.auth.uid && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(lockId) && isSupervisor();
+    }
+
+    match /indentLocks/{lockId} {
+      allow get: if isValidId(lockId) && isSupervisor();
+      allow list: if false;
+      allow create: if isValidId(lockId) && isSupervisor() && isValidLock(incoming())
+        && incoming().createdBy == request.auth.uid && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(lockId) && isSupervisor();
+    }
+
+    // Material Indents
+    match /indents/{indentId} {
+      allow get: if isValidId(indentId) && isSupervisor();
+      allow list: if isSupervisor();
+      allow create: if isValidId(indentId) && isSupervisor() && isValidIndent(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(indentId) && isValidIndent(incoming()) && isSupervisor()
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'indentNumber', 'indentType', 'plNumber', 'description', 'unit', 'indentQty',
+          'indentDate', 'coachNumber', 'approvalStage', 'poNumber', 'receipts',
+          'totalReceived', 'balance', 'status', 'remarks', 'archived', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // Work Allotment (Tiered: Supervisors full edit; Staff progress update on assigned work)
+    match /works/{workId} {
+      allow get: if isValidId(workId) && (isSupervisor() || (isApproved() && request.auth.uid in existing().assignedUids));
+      allow list: if isSupervisor() || (isApproved() && request.auth.uid in resource.data.assignedUids);
+      allow create: if isValidId(workId) && isSupervisor() && isValidWork(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(workId) && isValidWork(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isSupervisor() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'date', 'coachId', 'coachNumber', 'coachType', 'supervisorId', 'supervisorName',
+            'staffIds', 'staffNames', 'assignedUids', 'workCodes', 'workTitles', 'description',
+            'targetDate', 'priority', 'status', 'percentComplete', 'photoLinks', 'remarks',
+            'archived', 'updatedAt'
+          ])) ||
+          (isApproved() && request.auth.uid in existing().assignedUids
+            && existing().status != 'Completed'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'percentComplete', 'remarks', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    // Coach Programme
+    match /programmes/{programmeId} {
+      allow get: if isValidId(programmeId) && isSupervisor();
+      allow list: if isSupervisor();
+      allow create: if isValidId(programmeId) && isSupervisor() && isValidProgramme(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(programmeId) && isValidProgramme(incoming()) && isSupervisor()
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'month', 'date', 'coachId', 'coachNumber', 'coachType', 'plannedAction',
+          'actualDate', 'delayDays', 'delayReason', 'status', 'supervisorId', 'archived', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // Modifications
+    match /modifications/{modId} {
+      allow get: if isValidId(modId) && isSupervisor();
+      allow list: if isSupervisor();
+      allow create: if isValidId(modId) && isSupervisor() && isValidModification(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(modId) && isValidModification(incoming()) && isSupervisor()
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'instructionNumber', 'date', 'subject', 'source', 'coachTypes', 'coachStatuses',
+          'description', 'attachmentUrl', 'remarks', 'archived', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // Documents & Letters
+    match /documents/{docId} {
+      allow get: if isValidId(docId) && isSupervisor();
+      allow list: if isSupervisor();
+      allow create: if isValidId(docId) && isSupervisor() && isValidDocument(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(docId) && isValidDocument(incoming()) && isSupervisor()
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'letterNumber', 'date', 'subject', 'department', 'category', 'coachNumber',
+          'plNumber', 'fileUrl', 'fileType', 'status', 'remarks', 'archived', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // Staff Roster (contains phone PII -> isolated from general Staff)
+    match /staff/{staffId} {
+      allow get: if isValidId(staffId) && (isSupervisor() || (isApproved() && existing().userId == request.auth.uid));
+      allow list: if isSupervisor() || (isApproved() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(staffId) && isAdmin() && isValidStaff(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(staffId) && isValidStaff(incoming()) && isAdmin()
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'employeeId', 'name', 'designation', 'trade', 'squad', 'roleType',
+          'supervisorId', 'supervisorName', 'phone', 'dateOfJoining', 'userId',
+          'active', 'archived', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // Daily Attendance (lockable by SSE)
+    match /attendance/{dateId} {
+      allow get: if isValidId(dateId) && isSupervisor();
+      allow list: if isSupervisor();
+      allow create: if isValidId(dateId) && isSupervisor() && isValidAttendance(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (incoming().locked == false || isSSE());
+      allow update: if isValidId(dateId) && isValidAttendance(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isSSE() && incoming().diff(existing()).affectedKeys().hasOnly(['locked', 'lockedBy', 'lockedAt', 'records', 'lateStaffIds', 'updatedBy', 'updatedAt'])) ||
+          (isSupervisor() && existing().locked == false && incoming().locked == false
+            && incoming().diff(existing()).affectedKeys().hasOnly(['records', 'lateStaffIds', 'updatedBy', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    // Leave Requests
+    match /leaves/{leaveId} {
+      allow get: if isValidId(leaveId) && (isSupervisor() || (isApproved() && existing().userId == request.auth.uid));
+      allow list: if isSupervisor() || (isApproved() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(leaveId) && isApproved() && isValidLeave(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().userId == request.auth.uid
+        && (isAdmin() || incoming().status == 'Applied')
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(leaveId) && isValidLeave(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isSSE() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approvedBy', 'approvedAt', 'actingInChargeId', 'actingInChargeName', 'archived', 'updatedAt'])) ||
+          (isApproved() && existing().userId == request.auth.uid && existing().status == 'Applied' && incoming().status == 'Cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    // Certificates & Periodic Medical Fitness Status
+    match /certificates/{certId} {
+      allow get: if isValidId(certId) && (isSupervisor() || (isApproved() && existing().userId == request.auth.uid));
+      allow list: if isSupervisor() || (isApproved() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(certId) && isSupervisor() && isValidCertificate(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(certId) && isValidCertificate(incoming()) && isSupervisor()
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'staffId', 'staffName', 'certType', 'number', 'issuer', 'issueDate',
+          'expiryDate', 'fitnessStatus', 'fileUrl', 'userId', 'remarks', 'archived', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // Safety & Quality
+    match /safety/{safetyId} {
+      allow get: if isValidId(safetyId) && isApproved();
+      allow list: if isApproved();
+      allow create: if isValidId(safetyId) && isSupervisor() && isValidSafety(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(safetyId) && isValidSafety(incoming()) && isSupervisor()
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'recordType', 'date', 'title', 'referenceNo', 'personOrArea', 'actionItem',
+          'targetDate', 'status', 'severity', 'remarks', 'archived', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // Meeting Report Presets
+    match /reportPresets/{presetId} {
+      allow get: if isValidId(presetId) && isSupervisor();
+      allow list: if isSupervisor();
+      allow create: if isValidId(presetId) && isSupervisor() && isValidPreset(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(presetId) && isValidPreset(incoming()) && isSupervisor()
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'sections', 'remarks', 'updatedAt']);
+      allow delete: if isValidId(presetId) && isSSE();
+    }
+
+    // Audit Logs (immutable append-only)
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isSSE();
+      allow list: if isSSE();
+      allow create: if isValidId(logId) && isApproved() && isValidAudit(incoming())
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+  }
+}
